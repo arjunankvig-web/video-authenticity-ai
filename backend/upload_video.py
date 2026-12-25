@@ -40,7 +40,7 @@ if not os.path.exists(video_path):
 
 
 with open(video_path, "rb") as f:
-    files = {"file": (video_path, f, "video/mp4")}
+    files = {"file": (os.path.basename(video_path), f, "video/mp4")}
     resp = requests.post(url, files=files)
 
 print("Status code:", resp.status_code)
@@ -49,12 +49,8 @@ try:
     data = resp.json()
     print(data)
     # interpret authenticity
-    score = data.get("authenticity_score")
-    if score is not None:
-        if score < 0.5:
-            verdict = "likely AI-generated or tampered"
-        else:
-            verdict = "likely generic/real"
-        print(f"Verdict based on authenticity_score: {verdict} (score={score})")
+    analysis = data.get("authenticity_analysis")
+    if analysis:
+        print(f"Verdict: {analysis['verdict']} (score={analysis['overall_score']})")
 except Exception:
     print(resp.text)
