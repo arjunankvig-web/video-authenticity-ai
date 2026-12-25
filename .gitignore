@@ -20,7 +20,7 @@ backend/uploads/
 *.pt
 yolo*.pt
 pose_landmarker*.tflite
-models/*.pt
+models/
 backend/yolo*.pt
 backend/*.pt
 

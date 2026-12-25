@@ -426,6 +426,10 @@
     </div>
 
     <script>
+        // File names come from users, so escape them before adding them to the page
+        const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+        const formatScore = (score) => score == null ? 'N/A' : score.toFixed(3);
+
         // Upload handling
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -494,11 +498,11 @@
                     loadVideos();
                 } else {
                     error.style.display = 'block';
-                    error.innerHTML = '✗ Error: ' + (data.error || 'Unknown error');
+                    error.innerHTML = '✗ Error: ' + escapeHtml(typeof data.detail === 'string' ? data.detail : 'Unknown error');
                 }
             } catch (err) {
                 error.style.display = 'block';
-                error.innerHTML = '✗ Error: ' + err.message;
+                error.textContent = '✗ Error: ' + err.message;
             } finally {
                 loading.style.display = 'none';
                 uploadBtn.disabled = false;
@@ -540,8 +544,8 @@
         }
 
         function updateScoreBar(labelId, barId, score) {
-            document.getElementById(labelId).textContent = score.toFixed(3);
-            document.getElementById(barId).style.width = (score * 100) + '%';
+            document.getElementById(labelId).textContent = formatScore(score);
+            document.getElementById(barId).style.width = ((score ?? 0) * 100) + '%';
         }
 
         async function loadVideos() {
@@ -562,12 +566,12 @@
                     return `
                         <div class="video-item ${isReal ? 'real' : 'ai'}" onclick="showDetail(${video.id})">
                             <div class="video-info">
-                                <h4>📹 ${video.filename}</h4>
+                                <h4>📹 ${escapeHtml(video.filename)}</h4>
                                 <p>${date} • ${(video.file_size / 1024 / 1024).toFixed(2)} MB • ${video.num_frames} frames</p>
                             </div>
                             <div>
                                 <div class="video-verdict ${isReal ? 'real' : 'ai'}">
-                                    ${video.verdict}
+                                    ${escapeHtml(video.verdict)}
                                 </div>
                                 <div style="font-size: 0.85em; color: #666; margin-top: 5px;">
                                     Score: ${video.authenticity_score.toFixed(3)}
@@ -590,9 +594,9 @@
                 const date = new Date(video.upload_date).toLocaleDateString();
 
                 let html = `
-                    <h2>${video.filename}</h2>
+                    <h2>${escapeHtml(video.filename)}</h2>
                     <div class="verdict ${isReal ? 'real' : 'ai'}" style="margin: 20px 0;">
-                        ${video.verdict}
+                        ${escapeHtml(video.verdict)}
                     </div>
                     
                     <div class="result-card">
@@ -623,7 +627,7 @@
                         </div>
                         <div class="score-item">
                             <span>Pose</span>
-                            <span>${video.authenticity_analysis.pose_score.toFixed(3)}</span>
+                            <span>${formatScore(video.authenticity_analysis.pose_score)}</span>
                         </div>
                         <div class="score-item">
                             <span>Physics</span>

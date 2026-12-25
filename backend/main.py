@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, Depends
+from fastapi import FastAPI, UploadFile, File, Depends, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,7 +7,7 @@ import shutil
 import os
 import cv2
 import json
-from datetime import datetime
+import uuid
 from services.motion_validator import validate_motion
 from services.pose_validator import validate_pose
 from services.physics_validator import validate_physics
@@ -20,7 +20,6 @@ app = FastAPI(title="Hybrid Explainable Video Authenticity AI")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -82,10 +81,8 @@ def detect_entities(frames):
 
     for frame in sampled_frames:
 
-        # Convert BGR to RGB
-        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-        results = model(frame_rgb)
+        # YOLO expects OpenCV's BGR order, so pass the frame unchanged
+        results = model(frame)
 
         for r in results:
 
@@ -117,9 +114,21 @@ def home():
 
 
 @app.post("/analyze-video")
-async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_db)):
+def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    # Not async: the analysis is slow, and FastAPI runs plain functions in a
+    # separate thread so other requests are not blocked meanwhile.
 
-    filepath = os.path.join(UPLOAD_DIR, file.filename)
+    # Keep only the name, so a crafted path can't write outside UPLOAD_DIR
+    filename = os.path.basename((file.filename or "").replace("\\", "/"))
+    if filename in ("", ".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid file name")
+
+    # Names are unique in the database, so rename repeat uploads
+    if db.query(VideoRecord).filter(VideoRecord.filename == filename).first():
+        stem, ext = os.path.splitext(filename)
+        filename = f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
+
+    filepath = os.path.join(UPLOAD_DIR, filename)
 
     with open(filepath, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -128,8 +137,11 @@ async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_
     file_size = os.path.getsize(filepath)
 
     frames = extract_frames(filepath)
-    
-    # Calculate video duration (assuming 30 fps by default from cv2)
+    if not frames:
+        os.remove(filepath)
+        raise HTTPException(status_code=400, detail="Could not read any frames from this file")
+
+    # Calculate video duration (30 fps if the file doesn't say)
     cap = cv2.VideoCapture(filepath)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     duration = len(frames) / fps if fps > 0 else 0
@@ -148,7 +160,7 @@ async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_
         
         print(f"Authenticity Analysis:")
         print(f"  Motion: {motion_score:.3f}")
-        print(f"  Pose: {pose_score:.3f}")
+        print(f"  Pose: {'N/A' if pose_score is None else format(pose_score, '.3f')}")
         print(f"  Physics: {physics_score:.3f}")
         print(f"  Overall Score: {authenticity_score:.3f}")
         print(f"  Verdict: {verdict}")
@@ -166,7 +178,7 @@ async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_
     # Save to database
     try:
         db_record = VideoRecord(
-            filename=file.filename,
+            filename=filename,
             filepath=filepath,
             file_size=file_size,
             duration=duration,
@@ -184,12 +196,13 @@ async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_
         db.refresh(db_record)
         video_id = db_record.id
     except Exception as e:
+        db.rollback()
         print(f"Database error: {e}")
         video_id = None
 
     result = {
         "video_id": video_id,
-        "filename": file.filename,
+        "filename": filename,
         "detected_entities": list(entities),
         "num_frames": len(frames),
         "num_detections": len(detections),
@@ -200,7 +213,7 @@ async def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_
             "overall_score": authenticity_score,
             "verdict": verdict
         },
-        "status": "analysis_complete"
+        "status": analysis_status
     }
 
     return result
@@ -233,7 +246,7 @@ def get_video_details(video_id: int, db: Session = Depends(get_db)):
     video = db.query(VideoRecord).filter(VideoRecord.id == video_id).first()
     
     if not video:
-        return {"error": "Video not found"}
+        raise HTTPException(status_code=404, detail="Video not found")
     
     return {
         "id": video.id,
