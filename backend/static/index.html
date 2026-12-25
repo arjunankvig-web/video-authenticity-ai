@@ -491,7 +491,11 @@
 
                 const data = await response.json();
 
-                if (response.ok) {
+                if (response.ok && data.status === 'error') {
+                    error.style.display = 'block';
+                    error.textContent = '✗ ' + data.authenticity_analysis.verdict;
+                    loadVideos();
+                } else if (response.ok) {
                     displayResults(data);
                     success.style.display = 'block';
                     success.innerHTML = '✓ Video analyzed successfully!';

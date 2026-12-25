@@ -7,12 +7,33 @@ import os
 import shutil
 import urllib.request
 
-MODEL_URL = (
-    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-    "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
-)
+# The address in Google's documentation, then an older official one as a backup
+MODEL_URLS = [
+    "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite/resolve/main/pose_landmarker_lite.task",
+    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
+]
+
+# Movement this uneven scores 0.5: steps that vary by 2% of the frame size.
+# Chosen by hand, not measured on labelled videos.
+HALF_SCORE_JERKINESS = 0.02
 
 pose_landmarker = None
+
+def _download_model(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Download to a temporary name, so a failed download isn't used next time
+    partial_path = path + ".tmp"
+    for url in MODEL_URLS:
+        try:
+            print(f"Downloading the pose model from {url}")
+            with urllib.request.urlopen(url, timeout=30) as response, open(partial_path, "wb") as f:
+                shutil.copyfileobj(response, f)
+            os.replace(partial_path, path)
+            return
+        except OSError as e:
+            print(f"Download failed: {e}")
+    raise FileNotFoundError("Could not download the pose model")
+
 
 def _initialize_pose_landmarker():
     """Lazily initialize the pose landmarker when first needed."""
@@ -26,13 +47,7 @@ def _initialize_pose_landmarker():
 
         # If model doesn't exist, download it
         if not os.path.exists(MODEL_PATH):
-            print("Downloading MediaPipe Pose Landmarker model...")
-            os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-            # Download to a temporary name so a failed download isn't reused
-            partial_path = MODEL_PATH + ".tmp"
-            with urllib.request.urlopen(MODEL_URL, timeout=30) as response, open(partial_path, "wb") as f:
-                shutil.copyfileobj(response, f)
-            os.replace(partial_path, MODEL_PATH)
+            _download_model(MODEL_PATH)
 
         # Initialize pose landmarker
         base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
@@ -61,41 +76,37 @@ def validate_pose(frames):
         print("Warning: pose landmarker unavailable, skipping pose validation")
         return None
     
-    movement = []
-    
+    positions = []  # x and y of each body point, as fractions of the frame size
+    visible = []    # which of those points are actually in view
+
     # Process every 5th frame for efficiency
     for frame in frames[::5]:
         try:
-            # Convert BGR to RGB
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            
-            # Create MediaPipe Image
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
-            
-            # Detect pose
             result = pose_landmarker.detect(mp_image)
-            
+
             if result.pose_landmarks:
-                # Extract x, y coordinates from all landmarks
-                coords = []
-                for lm in result.pose_landmarks[0]:
-                    coords.append([lm.x, lm.y])
-                
-                coords = np.array(coords)
-                # Calculate mean position of all landmarks
-                movement.append(np.mean(coords))
+                landmarks = result.pose_landmarks[0]
+                positions.append(np.array([(lm.x, lm.y) for lm in landmarks]))
+                visible.append(np.array([lm.visibility > 0.5 for lm in landmarks]))
         except Exception as e:
             print(f"Error detecting pose in frame: {e}")
             continue
-    
-    # Two positions give one movement, and smoothness compares movements
-    if len(movement) < 3:
+
+    # How far the body moved between one sampled frame and the next. The model also
+    # guesses points that are out of view, and those jump around, so skip them.
+    steps = []
+    for i in range(1, len(positions)):
+        in_view = visible[i - 1] & visible[i]
+        if in_view.any():
+            steps.append(np.median(positions[i][in_view] - positions[i - 1][in_view], axis=0))
+
+    # Jerkiness compares steps, so at least two are needed
+    if len(steps) < 2:
         return None
-    
-    # Calculate smoothness using variance of movement differences
-    smoothness = np.var(np.diff(movement))
-    
-    # Convert to score (lower smoothness variance = higher score)
-    score = 1 / (1 + smoothness)
-    
-    return float(score)
+
+    # Steady movement has similar steps, so the spread between them shows how
+    # jerky the movement is
+    jerkiness = np.sqrt(np.var(steps, axis=0).sum())
+    return float(1 / (1 + (jerkiness / HALF_SCORE_JERKINESS) ** 2))

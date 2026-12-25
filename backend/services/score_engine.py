@@ -1,3 +1,9 @@
+# Scores above this are labelled "Real". The pose score used to be stuck at 0, so
+# totals only reached 0.75 and the cut-off was 0.4. This is the same cut-off on
+# the full 0-1 scale (0.4 / 0.75).
+REAL_CUTOFF = 0.533
+
+
 def compute_score(motion, pose, physics):
     """Compute overall authenticity score.
     Lower scores indicate AI-generated content.

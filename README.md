@@ -9,10 +9,10 @@ A web app that scores how natural a video looks and labels it "Real" or "AI-Gene
 | Check | Weight | What it looks at |
 |---|---|---|
 | Motion | 50% | Whether movement between frames varies naturally (optical flow) |
-| Pose | 25% | How smoothly a person's body moves (MediaPipe) |
+| Pose | 25% | How steadily a person's body moves (MediaPipe) |
 | Physics | 25% | Brightness changes and flicker between frames |
 
-If no person can be tracked, the pose check is skipped and the other two share its weight. An overall score above 0.4 is labelled "Real". YOLOv8 also lists the objects it sees, but they don't affect the score.
+If no person can be tracked, the pose check is skipped and the other two share its weight. An overall score above 0.533 is labelled "Real". YOLOv8 also lists the objects it sees, but they don't affect the score.
 
 ## Setup
 

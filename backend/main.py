@@ -11,7 +11,7 @@ import uuid
 from services.motion_validator import validate_motion
 from services.pose_validator import validate_pose
 from services.physics_validator import validate_physics
-from services.score_engine import compute_score
+from services.score_engine import compute_score, REAL_CUTOFF
 from database import VideoRecord, get_db
 
 app = FastAPI(title="Hybrid Explainable Video Authenticity AI")
@@ -147,7 +147,12 @@ def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_db)):
     duration = len(frames) / fps if fps > 0 else 0
     cap.release()
 
-    entities, detections = detect_entities(frames)
+    # The object list doesn't affect the score, so a failure here isn't fatal
+    try:
+        entities, detections = detect_entities(frames)
+    except Exception as e:
+        print(f"Object detection failed: {e}")
+        entities, detections = [], []
     
     # Validate authenticity
     try:
@@ -156,7 +161,7 @@ def analyze_video(file: UploadFile = File(...), db: Session = Depends(get_db)):
         physics_score = validate_physics(frames)
         authenticity_score = compute_score(motion_score, pose_score, physics_score)
         
-        verdict = "Real" if authenticity_score > 0.4 else "AI-Generated"
+        verdict = "Real" if authenticity_score > REAL_CUTOFF else "AI-Generated"
         
         print(f"Authenticity Analysis:")
         print(f"  Motion: {motion_score:.3f}")
